@@ -2,31 +2,59 @@
 
 ## A（2513613 李佳凝）
 
+### Prompt 1：恢复 Lab2 物理页管理
 
 [PROMPT]
 
-- 任务：使用 GPT-6 协助 A（2513613 李佳凝）恢复 Lab2，实现 page_insert、page_remove 及必要的 page_remove_pte，完成 Challenge 2 和报告。
-- 操作要求：先读指导书、分工并检查 lab4 分支及 Git 状态；仅补全 code/kern/mm/pmm.c、default_pmm.c，参考已验证历史实现，简要解释设计。
-- 输出要求：给出修改清单、最小 diff、真实测试和未解决问题；沿用现有三份报告文件。
+- 任务：使用 GPT-6，参考本组已验证的 Lab2 实现，在 Lab4 中恢复 `code/kern/mm/pmm.c` 的 `page_init` 和 `code/kern/mm/default_pmm.c` 的 Best-Fit 分配器。
+- 操作要求：先阅读实验指导、三人分工、当前 `lab4` 分支和工作区状态，再比较历史实现与现有接口；只补 A 的缺失代码，保留原有 lab 注释与检查函数，A 的 `YOUR CODE` 改为 `2513613`。
+- 输出要求：给出实际修改、设计依据、构建或运行记录，以及尚未解决的问题。
 
 [RELY]
 
-- Windows + WSL Ubuntu，RISC-V GCC、Make、QEMU，Sv39 三级页表；使用项目实际页分配、引用计数和 TLB 接口。
-- B 负责 proc.c；C 负责 trap.c、trapentry.S、sched.c、switch.S。最新进度需重新核对。
+- `struct Page` 用 `flags`、`property`、`ref` 和 `page_link` 管理物理页；`free_area` 用空闲链表和 `nr_free` 计数。
+- 分配器通过 `pmm_manager` 接口调用 `init`、`init_memmap`、`alloc_pages`、`free_pages`、`nr_free_pages`、`check`；页表代码依赖 `alloc_page/free_page`。
+- 以项目现有宏、链表接口和经验证的 Lab2 代码为准；若历史文件与 Lab4 不一致，先说明差异再做最小适配。
 
 [GUARANTEE]
 
-- 不覆盖队友代码和报告，不修改评分逻辑与断言；保留 lab 注释，A 的 YOUR CODE 改为 2513613。
-- PTE、引用计数、TLB 保持一致；同页重映射净引用不变，删除空映射无副作用，分配失败不泄漏。
-- 记录实际 Bug 与复测，不编造 PASS 或截图；展示结果后再决定提交，未经确认不 push。
+- 保持空闲链表按物理页地址有序，`nr_free` 与空闲页数一致；分配选择能容纳请求的最小连续块，释放后合并相邻块。
+- 不覆盖 B 的 `proc.c`、C 的 trap/sched/switch 文件，不改课程检查断言、测试或评分脚本；不把预期输出写成实测结果。
 
 [SPECIFICATION]
 
-- **恢复 Lab2**：前置为有效内存信息和启动映射；正确初始化页描述符及空闲页，恢复 Best-Fit 分配、拆分和合并，保留原检查函数。
-- **page_insert**：前置为有效页目录、已分配物理页及必要同步。成功返回 0，安装目标页及权限并刷新 TLB；新映射增加引用，同页替换仅更新权限，异页替换释放旧引用。失败返回 -E_NO_MEM，保留旧映射并回滚本次必要分配。
-- **page_remove**：使用 get_pte(..., 0)；有效映射清除 PTE、减少引用，归零释放并刷新 TLB；不存在或重复删除安全返回。可复用 page_remove_pte。
-- **测试**：执行构建与 QEMU，检查 check_alloc_page、check_pgdir、check_boot_pgdir、test_lab4_pmm_basic；三人汇合后 make grade，目标为三项 PASS、30/30，保留真实日志和失败归属。
-- **Challenge 2 与报告**：解释 Sv32/Sv39/Sv48 和 get_pte 两段相似代码，讨论查找与分配拆分的利弊；填写函数原理、Spec/Prompt、实际排查、测试与 OS 原理联系。
+- **`page_init`**：Pre-Condition：启动阶段已提供物理内存范围。Post-Condition：初始化可用页描述符，并把可用连续页交给分配器；保留内核占用页。Case：范围为空或边界不对齐时按工程现有约束处理，不越界登记。
+- **`best_fit_init_memmap`**：Pre-Condition：`base` 指向 `n>0` 个可用且尚未登记的页。Post-Condition：清理页状态，设置块首页的 `property=n`，按地址插入链表并增加 `nr_free`。
+- **`best_fit_alloc_pages`**：Pre-Condition：`n>0`。Post-Condition：成功时取最小满足块，必要时拆分并更新链表与计数；无可用块时返回 `NULL`，状态不变。
+- **`best_fit_free_pages`**：Pre-Condition：`base` 起连续 `n>0` 页可释放。Post-Condition：清理引用与标志、按地址插入、与前后相邻空闲块合并，计数增加 `n`。
+
+### Prompt 2：实现 Lab4 页映射与验证
+
+[PROMPT]
+
+- 任务：在 `code/kern/mm/pmm.c` 完成 `page_insert`、`page_remove` 和必要的 `page_remove_pte`，核对 `get_pte` 的失败回滚；完成 A 的报告与 Challenge 2。
+- 操作要求：依据工程真实的页表、引用计数和 TLB 接口修改实际文件。若启动分页代码确实阻塞运行，只对 `code/kern/init/entry.S` 做有依据的最小修正并记录原因；不得扩大到队友文件。
+- 输出要求：给出最小 diff、函数行为说明、真实测试日志和失败排查；在三人代码汇合后再做整体评分。
+
+[RELY]
+
+- 当前工程采用 Sv39；`get_pte(pgdir, la, create)` 查找叶 PTE，`create=1` 时可分配中间页表，`create=0` 时不得分配。
+- 使用现有 `pte2page`、`pte_create`、`page_ref_inc/dec`、`free_page`、`tlb_invalidate`、`E_NO_MEM` 和课程测试；权限位以本实验实现与检查要求为准。
+- B 负责 `proc.c`；C 负责 trap、sched、switch。报告分别位于 `report/report.md`、`report/prompt.md`、`report/challenge_prompt.md`。
+
+[GUARANTEE]
+
+- 新映射增加页引用；同页重映射净引用不变；异页替换减少旧页引用并在归零时释放；有效映射变更后刷新对应 TLB。
+- 无映射或重复删除安全返回；页表分配失败返回 `-E_NO_MEM`，不泄漏新页表、不破坏旧映射。
+- 保留 `//LAB4 function1` 等原有注释，A 的占位标记改为 `2513613`；不覆盖队友代码和报告，不改课程测试断言或评分脚本。
+- 只记录实际运行的命令、环境、结果和问题；未经核对 Git 状态不提交，未经用户确认不推送。
+
+[SPECIFICATION]
+
+- **`get_pte` 回滚**：Pre-Condition：页目录有效。Post-Condition：`create=0` 只查找；`create=1` 在缺失时创建并清零中间页表。Case：第二级分配失败时撤销本次新建的上级页表，恢复引用与空闲页数。
+- **`page_insert`**：Pre-Condition：`pgdir`、`page` 有效。Post-Condition：成功返回 0，目标叶 PTE 指向 `page` 并带指定权限与有效位。Case 1：空映射增加引用；Case 2：同页重映射只更新权限；Case 3：异页替换释放旧引用；Case 4：无法取得 PTE 时返回 `-E_NO_MEM` 且旧映射不变。
+- **`page_remove_pte/page_remove`**：Pre-Condition：页目录有效。Post-Condition：通过 `get_pte(..., 0)` 找到有效映射后清除 PTE，引用减一，归零释放并刷新 TLB。Case：缺失页表、无效 PTE 或重复删除时不分配、不误释放。
+- **验证与报告**：先构建并运行 QEMU，核对 `check_alloc_page`、`check_pgdir`、`check_boot_pgdir`、`test_lab4_pmm_basic`；三人代码齐备后运行原版 `make grade`，逐项记录 PMM、Process Create、Schedule 和总分。填写 A 的原理、Prompt/Spec、Challenge 2、排查经过及实际测试证据；模型写为 GPT-6。
 
 ## B（2512558 张爱迪）
 
