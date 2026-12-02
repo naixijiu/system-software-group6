@@ -168,7 +168,7 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 #### 客户机 GDB
 
-2026-12-01 本机对 hello 首个输出字符 H（ASCII 72）观测（images/03～06）：
+2026-12-01 本机对 hello 首个输出字符 H（ASCII 72）观测：
 
 | 位置 | 关键状态 |
 |---|---|
@@ -178,7 +178,7 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 | sret 前 | a0=0，sepc=0x8000b8，SPP=0，sscratch 已保存内核栈顶 |
 | 返回用户程序 | PC=0x8000b8，a0=0，sp 恢复为0x7ffffed0 |
 
-地址仅适用于该次构建。重新编译后应从 ELF 反汇编获取，不照抄。可复现步骤见 `debug/双重GDB操作.md`。
+地址仅适用于该次构建。重新编译后应从 ELF 反汇编获取，不照抄。
 
 ![客户机异常入口](images/03_guest_ecall_trap.png)
 
@@ -186,14 +186,14 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 本次本机 QEMU 8.2.2 保留了可用函数符号，但未取得 QEMU 的源码行号及完整类型信息。实际采用 `break riscv_cpu_do_interrupt`、`break helper_sret`、`bt`、`x/i`、`info registers`、按实际汇编推导的内存读取、`finish` 和 `si`。这是函数断点及汇编层面的动态验证，不能写成 QEMU 源码级调试。
 
-| 阶段 | 实际观测 | 截图 |
-|---|---|---|
-| 异常处理函数 | 调用栈停在 riscv_cpu_do_interrupt，包含 cpu_exec | images/08_host_interrupt_stack.png |
-| 区分异常类型 | 首次字段读值得 2，不是用户 ecall；继续后读得 8 | images/09_host_interrupt_asm.png、10_host_ecall_cause.png |
-| 对应用户请求 | 在随后命中的函数内位置观测 a0=0x1e（30）、a1=0x48（H）、客户机 PC=0x8000b4，与客户机异常入口一致 | images/11_host_ecall_state.png |
-| 特权返回 helper | 命中 helper_sret，调用栈来自 code_gen_buffer；此时 PC 字段仍指向内核返回路径 | images/12_host_sret_stack.png |
-| helper 返回 | finish 回到生成代码，rax=0x8000b8，而 PC 字段仍是 0xffffffffc0200e08 | images/13_host_sret_finish.png |
-| TCG 写回客户机 PC | 下一条 mov 将 rax 写入 PC 字段；si 后该字段为 0x8000b8 | images/14_host_tcg_writeback.png、15_host_pc_after_step.png |
+| 阶段 | 实际观测 |
+|---|---|
+| 异常处理函数 | 调用栈停在 riscv_cpu_do_interrupt，包含 cpu_exec |
+| 区分异常类型 | 首次字段读值得 2，不是用户 ecall；继续后读得 8 |
+| 对应用户请求 | 在随后命中的函数内位置观测 a0=0x1e（30）、a1=0x48（H）、客户机 PC=0x8000b4，与客户机异常入口一致 |
+| 特权返回 helper | 命中 helper_sret，调用栈来自 code_gen_buffer；此时 PC 字段仍指向内核返回路径 |
+| helper 返回 | finish 回到生成代码，rax=0x8000b8，而 PC 字段仍是 0xffffffffc0200e08 |
+| TCG 写回客户机 PC | 下一条 mov 将 rax 写入 PC 字段；si 后该字段为 0x8000b8 |
 
 该组证据说明：helper 返回用户地址后，TCG 生成的宿主代码才完成客户机 PC 写回；不能把 `finish` 时尚未变化的 PC 字段误判为返回失败。宿主 `$pc` 是 x86-64 进程的执行地址，客户机 PC 是 QEMU 内存中的 RISC-V 状态字段，两者不能混用。
 
@@ -226,18 +226,18 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 #### 评分与运行结果
 
-此前接入验证环境：RISC-V GCC 14.2.0、binutils 2.44、QEMU 10.0.13、GDB 16.3，单 hart、128MiB。以下 a-* 日志来自此前接入验证。本次本机截图来自 WSL，QEMU 为 8.2.2（见 images/07_local_qemu_version.png）；客户机早期启动截图显示交叉 GDB 10.1。宿主 GDB 的准确版本未由所选截图证明，不补填。两批环境与地址分别记录。工具在独立目录运行。QEMU/OpenSBI 需要用 `-kernel bin/ucore.img` 指明入口；该参数现已补入 Makefile 的 qemu/debug 目标及 grade.sh 的 QEMU 启动命令，验证包装器仅保留本环境固件搜索路径，没有过滤或替换内核输出。Makefile 新增 `USER_OPT ?= -Og`，统一用于用户库和用户程序；内核仍使用 `-O2`。GDB 命令优先选交叉 GDB，否则选 gdb-multiarch，评分和调试目标共用该选择。
+此前接入验证环境：RISC-V GCC 14.2.0、binutils 2.44、QEMU 10.0.13、GDB 16.3，单 hart、128MiB。以下 a-* 日志来自此前接入验证。本次本机截图来自 WSL，QEMU 为 8.2.2；客户机早期启动截图显示交叉 GDB 10.1。宿主 GDB 的准确版本未由所选截图证明，不补填。两批环境与地址分别记录。工具在独立目录运行。QEMU/OpenSBI 需要用 `-kernel bin/ucore.img` 指明入口；该参数现已补入 Makefile 的 qemu/debug 目标及 grade.sh 的 QEMU 启动命令，验证包装器仅保留本环境固件搜索路径，没有过滤或替换内核输出。Makefile 新增 `USER_OPT ?= -Og`，统一用于用户库和用户程序；内核仍使用 `-O2`。GDB 命令优先选交叉 GDB，否则选 gdb-multiarch，评分和调试目标共用该选择。
 
-| 检查 | 真实结果 | 日志 |
-|---|---|---|
-| 普通复制版完整 make grade | **130/130** | logs/a-grade-ordinary.log |
-| 默认 COW 版完整 make grade | **130/130** | logs/a-grade-cow.log |
-| cowtest 真实用户进程 | 隔离、多代 fork、跨页、多次 wait 通过，最终内存检查通过 | logs/a-cow-qemu.log |
-| A 的边界与失败测试 | 非法编号、指针、保护 PID、非法 ELF 的退出与回收通过 | logs/a-boundary-qemu.log |
-| 客户机 GDB | ecall、异常入口、syscall、sret、用户返回地址均观察到 | logs/a-gdb-guest.log |
-| 本机评分截图 | **130/130**；截图不显示具体 COW 开关 | images/01_grade_130.png |
-| 本机客户机 GDB | 异常入口、syscall、sret、用户返回均有截图 | images/03～06（详见截图索引） |
-| 本机宿主 GDB | **函数断点与汇编验证完成；非源码级调试** | images/08～15（详见截图索引） |
+| 检查 | 真实结果 |
+|---|---|
+| 普通复制版完整 make grade | **130/130** |
+| 默认 COW 版完整 make grade | **130/130** |
+| cowtest 真实用户进程 | 隔离、多代 fork、跨页、多次 wait 通过，最终内存检查通过 |
+| A 的边界与失败测试 | 非法编号、指针、保护 PID、非法 ELF 的退出与回收通过 |
+| 客户机 GDB | ecall、异常入口、syscall、sret、用户返回地址均观察到 |
+| 本机评分截图 | **130/130**；截图不显示具体 COW 开关 |
+| 本机客户机 GDB | 异常入口、syscall、sret、用户返回均有截图 |
+| 本机宿主 GDB | **函数断点与汇编验证完成；非源码级调试** |
 
 初版两版均为 123/130，唯一扣分项是 divzero：原程序 `1 / zero` 在 zero=0 时属于 C 未定义行为。GCC 14.2 在原 -O2 下将其优化为比较和分支，打印 `value is 0.`，而脚本期望 -1。旧普通版评分和当时的输出分别保留为 `a-grade-ordinary-O2-history.log`、`a-divzero-O2-history.log`；当前除法指令的反汇编另见 `a-divzero-disassembly.log`。
 
@@ -253,12 +253,6 @@ init_main 完成检查后返回，会触发保护 initproc 不退出的 panic。
 
 ![评分结果](images/01_grade_130.png)
 
-#### 实验记录
-
-- `images/截图索引.md`：15 张本次有效截图的来源、用途与限制。评分截图仅证明所展示的一次 130/130，普通/COW 两版评分由各自历史日志支持。
-- `logs/`：保留与报告直接相关的接入验证日志及解释构建差异所需的历史证据；未把截图内容改写成伪造的终端日志。
-- `../交接说明.md`：当前状态、合并边界、复测步骤与团队剩余事项。
-- 本轮整理未改代码、评分脚本或测试，未重新执行评分；以上结果分别取自既有日志和本次实际截图。
 
 ### 5.2 用户进程装载与完整评分
 
