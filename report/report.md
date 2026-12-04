@@ -30,7 +30,7 @@
 | 成员 | AI 编程工具 | 底层模型 | 编译与调试环境 |
 |---|---|---|---|
 | 李佳凝（A） | 待本人填写 | 待本人填写 | 接入评分使用 RISC-V GCC 14.2.0、QEMU 10.0.13、GDB 16.3。双重 GDB 调试使用 WSL、QEMU 8.2.2 |
-| 张爱迪（B） | 待本人填写 | 待本人填写 | 待本人填写 |
+| 张爱迪（B） | Codex 桌面应用 | DeepSeek V4-flash | Ubuntu 24.04.4 LTS、riscv64-unknown-elf-gcc 10.2.0、QEMU 8.2.2、 gdb-multiarch 15.1 |
 | 张子芊（C） | Codex 桌面应用 | GPT-6.1-Sol | Ubuntu 22.04（WSL）、RISC-V GCC 10.2.0、QEMU 6.2.0、gdb-multiarch 12.1 |
 
 ---
