@@ -104,7 +104,41 @@ A 负责系统调用、异常返回、exit/yield/kill 及双重 GDB。B 提供�
 
 ### 4.2 功能模块二：首个用户进程的创建与装载
 
-负责人：B（2512558 张爱迪）。本节待补充用户程序装载、初始现场和进程等待的实现。
+负责人：B（2512558 张爱迪）。
+
+首个用户进程的启动链为：
+
+```text
+proc_init
+  → kernel_thread(init_main)
+  → init_main
+  → kernel_thread(user_main)
+  → user_main
+  → kernel_execve
+  → do_execve
+  → load_icode
+  → forkret / __trapret / sret
+  → 用户程序 main
+```
+
+`alloc_proc` 从内核堆分配 PCB，并把状态设为 `PROC_UNINIT`、PID 设为 -1、内核栈和 trapframe 清零、pgdir 指向启动页表；同时初始化 context、进程名称、退出码、等待状态及父子兄弟链接。`proc_init` 将当前启动现场包装成复用 bootstack 的 idleproc（pid 0），再由 idleproc 创建 initproc（pid 1）。
+
+`kernel_thread` 构造临时 trapframe：`gpr.s0` 保存线程入口，`gpr.s1` 保存参数，`epc` 指向 `kernel_thread_entry`，`status` 设置 `SSTATUS_SPP` 和 `SSTATUS_SPIE` 并清除 `SSTATUS_SIE`。随后通过 `do_fork(..., CLONE_VM, ...)` 创建共享内核地址空间的线程。`copy_thread` 把 trapframe 复制到新内核栈顶，令子线程的 `a0=0`，并设置 context 的首次返回地址为 `forkret`。
+
+`init_main` 创建 `user_main` 后循环调用 `do_wait(0, NULL)`；没有僵尸子进程时父进程进入 `PROC_SLEEPING`，由调度器唤醒后继续扫描。找到僵尸子进程后，`do_wait` 先通过 `copy_to_user` 安全写回退出码，再在关中断区间解除哈希和进程树关系，最后释放内核栈和 PCB。
+
+`user_main` 根据 `TEST` 选择内嵌程序，未定义时默认选择 `exit`，然后调用 `kernel_execve`。`do_execve` 先检查名称并保存到内核局部数组，再回收旧 mm 的当前持有权；`load_icode` 创建新 mm 和 pgdir，检查 ELF 头与程序头范围，按 `PT_LOAD` 的读写执行权限建立 VMA 和页映射，复制文件内容、清零 BSS，并建立 4 页初始用户栈。
+
+用户态首次运行的 trapframe 设置为：
+
+| 字段 | 设置 |
+|---|---|
+| `epc` | ELF 的 `e_entry` |
+| `gpr.sp` | `USTACKTOP` |
+| `status` | 清除 `SSTATUS_SPP`，设置 `SSTATUS_SPIE`，清除当前 `SSTATUS_SIE` |
+| `satp` | 新 mm 页目录的物理页号，Sv39 模式 |
+
+地址空间建立成功后，`kernel_execve` 通过 `forkrets(current->tf)` 离开普通 C 调用栈，进入统一 trap 返回路径，最终由 `sret` 从 S 态返回 U 态。这样，`init_main → user_main` 的准备工作与用户程序的首次执行通过同一个 trapframe 和返回入口连接起来。
 
 ### 4.3 功能模块三：fork 与地址空间复制
 
@@ -156,7 +190,15 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 ### 4.6 Challenge 2：用户程序预加载时机
 
-负责人：B（2512558 张爱迪）。本节待补充预加载时机及其与常见操作系统装载方式的比较。
+负责人：B（2512558 张爱迪）。
+
+本实验的“预加载”需要区分三个时刻。第一，在构建阶段，Makefile 为 `user/` 下的每个程序生成独立 ELF；链接内核时以 `--format=binary` 把这些 ELF 作为二进制对象链接进 `bin/kernel`，并生成 `_binary_obj___user_<name>_out_start` 和 `_binary_obj___user_<name>_out_size` 符号。第二，在 QEMU 启动阶段，包含这些对象的 `bin/ucore.img` 被装入 `0x80200000`，因此用户程序字节已经随内核镜像位于物理内存中，但此时还没有属于用户进程的页表。第三，在首次 exec 阶段，`user_main` 通过 `kernel_execve → do_execve → load_icode` 选择 ELF、建立用户 mm，并把 `PT_LOAD` 内容复制到对应物理页。
+
+因此，ucore 预先装入的是“内核镜像中的用户程序二进制”，而不是在启动时直接建立完整的用户虚拟地址空间。`load_icode` 才负责解析 ELF、建立 VMA 和 PTE、创建用户栈并设置 trapframe；代码段、数据段和 BSS 到这时才形成当前用户进程可访问的映射。
+
+常见操作系统通常从持久文件系统加载程序。以 Linux 的 `execve` 路径为例，内核先按路径完成目录查找和权限检查，读取并验证 ELF，再为进程建立新的 mm；可执行段可采用文件映射，缺页时从页缓存或磁盘读取，因此程序不必在启动时全部驻留物理内存。文件内容、权限和程序版本由文件系统独立管理，进程可以按路径启动不同程序。
+
+本实验没有面向用户的文件系统和完整的块设备 I/O 栈，采用内嵌二进制可以避免实现路径解析、文件读取和文件映射，并让 QEMU 启动与评分具有明确的固定入口。其代价是更换用户程序必须重新构建内核，内核镜像会包含不再运行的测试程序，运行时不能按路径 exec 任意文件，也没有常见 OS 的文件页缓存和按需装载语义。这些限制是教学实验为突出进程创建、地址空间切换和首批用户态执行而作出的简化。
 
 ---
 
@@ -256,7 +298,32 @@ init_main 完成检查后返回，会触发保护 initproc 不退出的 panic。
 
 ### 5.2 用户进程装载与完整评分
 
-负责人：B（2512558 张爱迪）。本节待补充模块二测试及最终版本的完整评分结果。
+负责人：B（2512558 张爱迪）。
+
+本组在提交 `4b10aeda7b71512a638b2fd649b8821097619508` 上使用 WSL Ubuntu 22.04、RISC-V GCC 10.2.0、GNU ld 2.42、QEMU 8.2.2 进行独立复测。构建过程包含内核、用户库、全部用户程序和二进制对象链接，最终生成 `bin/kernel` 与 `bin/ucore.img`。
+
+![COW 版 cowtest 构建成功](images/b-01-build-cowtest.png)
+
+`make build-cowtest` 完成后运行 `make qemu`。串口输出先出现 `kernel_execve: pid = 2, name = "cowtest".`，表明 initproc 成功创建 user_main，user_main 又通过 ELF 装载切换为用户进程。随后程序完成父子及多代 fork、跨页隔离、重复 fork/wait 和只读页拒写测试，并输出 `cowtest pass.`、`all user-mode processes have quit.` 与 `init check memory pass.`。
+
+![cowtest 运行与内存收尾检查](images/b-02-cowtest-pass.png)
+
+`init check memory pass.` 之后的 `idleproc/initproc cannot exit.` panic 是 initproc 返回时触发的保护检查。它发生在 B 的进程树、空闲页和 kmalloc 占用断言全部通过之后，不能据此判定用户进程收尾失败。
+
+两种 fork 配置的完整评分结果如下：
+
+| 配置 | 命令 | 结果 |
+|---|---|---|
+| 默认 COW | `make grade` | **130/130** |
+| 普通复制 | `make grade 'DEFS+=-DLAB5_USE_COW=0'` | **130/130** |
+
+![默认 COW 版完整评分](images/b-03-grade-cow-130.png)
+
+![普通复制版完整评分](images/b-04-grade-ordinary-130.png)
+
+两次评分中的 `badsegment`、`divzero`、`softint`、`faultread`、`faultreadkernel`、`hello`、`testbss`、`pgdir`、`yield`、`badarg`、`exit`、`spin` 和 `forktest` 均为 OK。`exit` 与 `forktest` 覆盖了 wait、僵尸回收和多次进程创建；`hello`、`testbss`、`pgdir` 覆盖了用户态返回、BSS 清零和用户栈；`spin` 覆盖 kill 与 wait 的配合。普通复制版反汇编中，`dup_mmap` 调用 `copy_range` 时传入 `share=0`，可确认该次评分实际走完整页复制路径。
+
+本次截图使用 `tee` 保存本地日志时，因临时目录没有 `logs/` 子目录而显示了 `No such file or directory`；这一提示仅针对日志落盘，`make grade` 继续执行并完成全部测试。为保持提交内容精简，仓库不提交运行日志，结果以终端截图和报告记录为准。
 
 ### 5.3 进程复制与 COW 测试
 
