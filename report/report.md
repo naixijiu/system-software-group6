@@ -29,7 +29,7 @@
 
 | 成员 | AI 编程工具 | 底层模型 | 编译与调试环境 |
 |---|---|---|---|
-| 李佳凝（A） | 待本人填写 | GPT-6 | 接入评分使用 RISC-V GCC 14.2.0、QEMU 10.0.13、GDB 16.3。双重 GDB 调试使用 WSL、QEMU 8.2.2 |
+| 李佳凝（A） | ChatGPT（Work 模式） | GPT-6 | 接入评分使用 RISC-V GCC 14.2.0、QEMU 10.0.13、GDB 16.3。双重 GDB 调试使用 WSL、QEMU 8.2.2 |
 | 张爱迪（B） | Codex 桌面应用 | DeepSeek V4-flash | Ubuntu 24.04.4 LTS、riscv64-unknown-elf-gcc 10.2.0、QEMU 8.2.2、 gdb-multiarch 15.1 |
 | 张子芊（C） | Codex 桌面应用 | GPT-6.1-Sol | Ubuntu 22.04（WSL）、RISC-V GCC 10.2.0、QEMU 6.2.0、gdb-multiarch 12.1 |
 
@@ -41,7 +41,7 @@
 
 Lab4 只有内核线程；Lab5 先建立用户程序的地址空间和初始 trapframe，再通过 `sret` 首次进入 U 态。用户通过 `ecall` 请求内核服务，内核保存现场、分发系统调用、完成进程或内存操作，再恢复现场回到用户态。fork、exec、exit、wait 与调度共同完成进程生命周期。
 
-A 负责系统调用、异常返回、exit/yield/kill 及双重 GDB。B 提供创建、装载、等待和调度，C 提供复制与 COW。接入基线是 `lab5_c_work(1).zip`，不是只有 C 的早期版本。
+A 负责系统调用、异常返回、exit/yield/kill 及双重 GDB。B 提供创建、装载、等待和调度，C 提供复制与 COW。
 
 ### 3.2 进程复制与缺页处理
 
@@ -208,6 +208,18 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 负责人：A（2513613 李佳凝）。
 
+#### 三个终端如何配合
+
+我们用 `hello` 打印的第一个字符 `H` 跟踪一次完整的系统调用。客户机 GDB 观察 RISC-V 寄存器和 uCore，宿主 GDB 观察模拟这颗 CPU 的 QEMU 进程。两端通过系统调用号、字符和指令地址核对同一次请求。
+
+| 顺序 | 终端 | 操作 |
+|---|---|---|
+| 1 | QEMU | 在 `code/` 下依次执行 `make build-hello`、`make debug`。前者选择用户程序，默认入口为 `exit`。后者用 `-s -S` 在 1234 端口等待调试连接。 |
+| 2 | 宿主 GDB | 用 `pgrep -af qemu-system-riscv64` 确认本次 QEMU 的 PID，启动 `sudo gdb`，执行 `attach <PID>`，再用 `continue` 让 QEMU 响应客户机。 |
+| 3 | 客户机 GDB | 在 `code/` 下执行 `make gdb`，连接后输入 `set remotetimeout unlimited` 和 `add-symbol-file obj/__user_hello.out`。用 `hbreak forkrets` 和 `continue` 跟踪启动过程，确认 `current->mm` 非空且能读到用户指令后，在 `sys_putc` 的 `ecall` 处停下。 |
+
+客户机停在 `ecall` 时，在宿主 GDB 按 Ctrl+C，执行 `break riscv_cpu_do_interrupt` 和 `continue`，再回到客户机执行 `si`。宿主断点命中时，客户机正在等待 QEMU 回复。检查异常原因及参数后，禁用该断点并在宿主执行 `continue`。客户机沿内核返回路径停在 `sret` 后，用同样的顺序在宿主设置 `break helper_sret`，再由客户机单步触发。宿主用 `finish` 和 `si` 分别检查返回值和写回后的 PC。
+
 #### 客户机 GDB
 
 2026-12-01 本机对 hello 首个输出字符 H（ASCII 72）观测：
@@ -226,7 +238,7 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 #### 宿主 GDB
 
-本次本机 QEMU 8.2.2 保留了可用函数符号，但未取得 QEMU 的源码行号及完整类型信息。实际采用 `break riscv_cpu_do_interrupt`、`break helper_sret`、`bt`、`x/i`、`info registers`、按实际汇编推导的内存读取、`finish` 和 `si`。这是函数断点及汇编层面的动态验证，不能写成 QEMU 源码级调试。
+本机 QEMU 8.2.2 保留了函数符号，缺少源码行号和完整类型信息。我们用 `bt` 确认调用栈，用 `x/i` 和 `info registers` 分析宿主指令及寄存器，再读取对应的客户机状态字段。动态验证覆盖函数断点与汇编单步。
 
 | 阶段 | 实际观测 |
 |---|---|
@@ -241,7 +253,17 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 现场读取用到 CPUState 内偏移 `0x2d8`、环境偏移 `0x27c0` 以及环境中的 PC 偏移 `0x1230`。这些值只记录本次实际二进制的观察方法；它们依赖版本、配置及当前位置的寄存器含义，不是通用 ABI，不应复制到其他 QEMU 版本。仅凭这些截图不声称已逐字段验证全部特权 CSR 更新、异常委托分支或 QEMU C 源码行。
 
-此前关于 QEMU 10.0.13 的源码阅读属于静态分析背景，不能用来证明本次 8.2.2 二进制执行了某一源码行。TCG 翻译阶段与生成代码运行阶段应区分：翻译块可缓存，翻译函数不保证每次执行都重新命中。本次动态证据集中于异常函数、返回 helper 与生成代码的 PC 写回。
+#### 从 QEMU 源码理解两次特权级切换
+
+以下分析对照 QEMU v8.2.2 源码。表中的寄存器和内存值来自实测，特权级和中断使能位的更新逻辑来自源码阅读。
+
+1. **进入内核。** [trans_ecall](https://github.com/qemu/qemu/blob/v8.2.2/target/riscv/insn_trans/trans_privileged.c.inc) 生成触发环境调用异常的代码。运行时，[riscv_cpu_do_interrupt](https://github.com/qemu/qemu/blob/v8.2.2/target/riscv/cpu_helper.c) 按当前特权级确定异常号，并检查异常委托。本次调用来自 U 态，异常号为 8，委托给 S 态处理。QEMU 将当前 PC 保存到 `sepc`，写入 `scause`，在 `SPP` 中记录原特权级，保存并关闭 S 态中断使能，转到 `stvec` 指定的异常入口。
+2. **确定返回地址。** 此时 `sepc` 仍指向 `ecall`。uCore 保存现场后，在处理用户环境调用时将 `tf->epc` 加 4，跳过这条 4 字节指令。恢复现场时，这个地址被写回 `sepc`。因此从 `0x8000b4` 到 `0x8000b8` 的变化发生在内核处理阶段。
+3. **返回用户态。** `trans_sret` 生成对 [helper_sret](https://github.com/qemu/qemu/blob/v8.2.2/target/riscv/op_helper.c) 的调用。该函数检查权限和地址对齐，读取 `sepc`，根据原 `SPP` 恢复特权级，并将 `SPIE` 的值恢复到 `SIE`。本次 `SPP=0`，所以返回 U 态。函数返回的地址随后由生成的宿主指令写入客户机 PC。
+
+**与 Lab2 的联系。** 两次实验都在 QEMU 的 TCG 模拟模式下运行。TCG 将一段 RISC-V 指令翻译成中间操作，再生成可在宿主 CPU 上运行的机器码。已翻译的代码块可以复用，因此执行同一条指令时，翻译函数未必再次命中。Lab2 关注访存指令执行时的地址转换，软件 TLB 未命中时才需要进一步查找映射。Lab5 关注执行 `ecall` 和 `sret` 时的特权状态变化。指令翻译解决宿主如何执行客户机指令的问题，地址翻译解决客户机虚拟地址对应哪一物理地址的问题。
+
+**调试记录。** 加载用户符号表后，GDB 能显示 `sys_putc` 的名字，读取 `0x8000b4` 却仍提示 `Cannot access memory`。根据 AI 提示检查 `current->name` 和 `current->mm`，发现第一次停在 `forkrets` 时运行的是 `init`，且 `mm=0`。等到 `hello` 的用户映射生效后，同一地址就能读到 `ecall`。这次排查让我们区分了两个条件。GDB 从 ELF 获得符号，CPU 通过当前页表访问指令。
 
 ![宿主异常处理现场](images/11_host_ecall_state.png)
 
@@ -264,11 +286,11 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 | 用户本机只出现 OpenSBI，Next Address=0 | 旧包遗漏启动入口参数；将 -kernel bin/ucore.img 补入普通启动、调试及评分命令；用户手动加参后 hello 和回收检查已通过 |
 | 早期环境宿主 GDB 无法启动 QEMU | 早期环境拒绝 ptrace；后续已在本机完成函数断点及汇编验证。QEMU 缺少源码行号与完整类型信息，因此不记为源码级调试 |
 
-评分脚本 grade.sh 在 QEMU 启动参数中增加 -kernel；原脚本在 OpenSBI 未映射内核高地址时尝试普通 break，用户旧版 GDB 报 Cannot access memory 后脚本杀死 QEMU，全部测试显示 no $qemu_out。后续改为评分时直接等待 QEMU 结束再读取输出，不依赖 GDB；单独的双重 GDB 实验仍按调试文档执行。判分条件未修改；注入器、tools/test_lab5.c/h 及原有 user 测试源码均未修改。pmm.c 中改动的是过时的内部页表自检与真实实现，不能把它与修改评分逻辑混淆。
+评分脚本 grade.sh 在 QEMU 启动参数中增加 -kernel；原脚本在 OpenSBI 未映射内核高地址时尝试普通 break，本机旧版 GDB 报 Cannot access memory 后脚本杀死 QEMU，全部测试显示 no $qemu_out。后续改为评分时直接等待 QEMU 结束再读取输出，不依赖 GDB；单独的双重 GDB 实验仍按调试文档执行。判分条件未修改；注入器、tools/test_lab5.c/h 及原有 user 测试源码均未修改。pmm.c 中改动的是过时的内部页表自检与真实实现，不能把它与修改评分逻辑混淆。
 
 #### 评分与运行结果
 
-此前接入验证环境：RISC-V GCC 14.2.0、binutils 2.44、QEMU 10.0.13、GDB 16.3，单 hart、128MiB。以下 a-* 日志来自此前接入验证。本次本机截图来自 WSL，QEMU 为 8.2.2；客户机早期启动截图显示交叉 GDB 10.1。宿主 GDB 的准确版本未由所选截图证明，不补填。两批环境与地址分别记录。工具在独立目录运行。QEMU/OpenSBI 需要用 `-kernel bin/ucore.img` 指明入口；该参数现已补入 Makefile 的 qemu/debug 目标及 grade.sh 的 QEMU 启动命令，验证包装器仅保留本环境固件搜索路径，没有过滤或替换内核输出。Makefile 新增 `USER_OPT ?= -Og`，统一用于用户库和用户程序；内核仍使用 `-O2`。GDB 命令优先选交叉 GDB，否则选 gdb-multiarch，评分和调试目标共用该选择。
+此前接入验证环境：RISC-V GCC 14.2.0、binutils 2.44、QEMU 10.0.13、GDB 16.3，单 hart、128MiB。以下 a-* 日志来自此前接入验证。本次本机截图来自 WSL，QEMU 为 8.2.2；客户机早期启动截图显示交叉 GDB 10.1。两批环境与地址分别记录。工具在独立目录运行。QEMU/OpenSBI 需要用 `-kernel bin/ucore.img` 指明入口；该参数现已补入 Makefile 的 qemu/debug 目标及 grade.sh 的 QEMU 启动命令，验证包装器仅保留本环境固件搜索路径，没有过滤或替换内核输出。Makefile 新增 `USER_OPT ?= -Og`，统一用于用户库和用户程序；内核仍使用 `-O2`。GDB 命令优先选交叉 GDB，否则选 gdb-multiarch，评分和调试目标共用该选择。
 
 | 检查 | 真实结果 |
 |---|---|
@@ -285,13 +307,13 @@ Linux Dirty COW 涉及私有映射的并发写权限处理。这里用调试器�
 
 本轮修复是**构建配置兼容性调整**：在 Makefile 中为全部用户程序及用户库统一设置可覆盖的 `USER_OPT ?= -Og`，内核保留 -O2。相同 GCC 14.2 下已确认原 divzero 生成真正的 `divw`，运行输出 -1；两版完整评分均为 130/130。没有针对 divzero 改返回值、修改测试源码或替换评分输出。`-Og` 同时更适合本实验的 GDB 源码调试。
 
-这并不让 C 除零变成有定义的行为，也不承诺换任意编译器后仍具有相同结果。正确的长期测试应在明确测试指令行为时直接验证 DIVW 的 ISA 语义；本任务保留老师的原测试。需要比较原配置时，先 `make clean`，再使用 `make grade USER_OPT=-O2`；这会恢复当前工具链下的旧差异。最终提交应说明实际构建参数，并由 B 在课程环境复测。
+这并不让 C 除零变成有定义的行为，也不承诺换任意编译器后仍具有相同结果。正确的长期测试应在明确测试指令行为时直接验证 DIVW 的 ISA 语义；本任务保留老师的原测试。需要比较原配置时，先 `make clean`，再使用 `make grade USER_OPT=-O2`；这会恢复当前工具链下的旧差异。独立复测结果见第 5.2 节。
 
 参考：[GCC 14.2 优化选项](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html)、[RISC-V M 扩展规范](https://github.com/riscv/riscv-isa-manual/blob/main/src/unpriv/m-st-ext.adoc)。
 
-init_main 完成检查后返回，会触发保护 initproc 不退出的 panic。日志中的 `init check memory pass.` 表示收尾断言已通过；后面的这条保护性 panic 不是同一个断言失败。不要据此删除 init 的保护。
+init_main 完成检查后返回，会触发保护 initproc 不退出的 panic。日志中的 `init check memory pass.` 表示收尾断言已通过；后面的这条保护性 panic 不是同一个断言失败。
 
-**后续由团队汇总**：B/C 公共报告及课程要求核对；C 的完整 COW 物理共享/引用计数、失败注入及 Dirty COW 专项验收。当前用户 cowtest 只证明其实际覆盖的行为。若课程明确要求 QEMU 源码行级观察，还需匹配的调试符号及源码；本次宿主汇编验证不能替代该项。
+本节的 `cowtest` 结果仅覆盖用户程序实际执行的场景。物理页映射和引用计数的检查见第 5.3 节。
 
 ![评分结果](images/01_grade_130.png)
 
