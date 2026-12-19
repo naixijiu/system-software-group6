@@ -1,8 +1,0 @@
-sched class: stride_scheduler
-PASS host: ecall and COW exception routing (mock callbacks)
-late arrival wait=10 ticks, previous runs=3
-PASS host: PCB, timer (17 ticks), trap return, wakeup, reschedule, block, idle, IRQ restore
-sched class: cfs_scheduler
-PASS host: ecall and COW exception routing (mock callbacks)
-late arrival wait=2 ticks, previous runs=2
-PASS host: PCB, timer (9 ticks), trap return, wakeup, reschedule, block, idle, IRQ restore
