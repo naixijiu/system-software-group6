@@ -1,0 +1,80 @@
+[Test RR Scheduler] PASS
+[Test Stride Scheduler] PASS
+sched class: stride_scheduler
+PASS host: ecall and COW exception routing (mock callbacks)
+late arrival wait=10 ticks, previous runs=3
+PASS host: PCB, timer (17 ticks), trap return, wakeup, reschedule, block, idle, IRQ restore
+sched class: cfs_scheduler
+PASS host: ecall and COW exception routing (mock callbacks)
+late arrival wait=2 ticks, previous runs=2
+PASS host: PCB, timer (9 ticks), trap return, wakeup, reschedule, block, idle, IRQ restore
+[B RR boundaries/order] PASS
+[B RR round-robin sequence] PASS
+[B FIFO non-preemptive order] PASS
+[B SJF estimate/order/non-preemption] PASS
+[B PRR] weight=1 dispatches=800 target=800
+[B PRR] weight=2 dispatches=1601 target=1600
+[B PRR] weight=3 dispatches=2400 target=2400
+[B PRR] weight=4 dispatches=3199 target=3200
+[B Priority RR weighted proportionality] PASS
+[B scheduler interface suite] PASS
+[B host suite] PASS (production callbacks; QEMU still required)
+workload,scheduler,metrics
+mixed,rr,avg_completion_x100=2520,avg_response_x100=720,avg_wait_x100=1440,makespan=36,jobs_per_1k_x1000=138888
+mixed,fifo,avg_completion_x100=2280,avg_response_x100=1200,avg_wait_x100=1200,makespan=36,jobs_per_1k_x1000=138888
+mixed,sjf,avg_completion_x100=1800,avg_response_x100=720,avg_wait_x100=720,makespan=36,jobs_per_1k_x1000=138888
+mixed,prr,avg_completion_x100=2060,avg_response_x100=940,avg_wait_x100=980,makespan=36,jobs_per_1k_x1000=138888
+priority,rr,horizon=400,p1=100,p2=100,p3=100,p4=100
+priority,fifo,horizon=400,p1=400,p2=0,p3=0,p4=0
+priority,sjf,horizon=400,p1=400,p2=0,p3=0,p4=0
+priority,prr,horizon=400,p1=40,p2=85,p3=120,p4=155
+[C Stride boundaries] PASS
+[C Stride wrap] first=100 wrapped=0x7fffffef next=101 PASS
+[C Stride non-root removal] PASS
+[C Stride ratio] weight=1 picks=1000 target=1000
+[C Stride ratio] weight=2 picks=2000 target=2000
+[C Stride ratio] weight=3 picks=3000 target=3000
+[C Stride ratio] weight=4 picks=4000 target=4000
+[C Stride ratio] weight=5 picks=5000 target=5000
+[C Stride ratio] PASS (equal full quanta assumed)
+[C CFS boundaries/wakeup] PASS
+[C CFS PID reuse] PASS
+[C CFS equal] weight=1 ticks=12000 target=12000
+[C CFS equal] weight=1 ticks=12000 target=12000
+[C CFS equal] weight=1 ticks=12000 target=12000
+[C CFS equal] weight=1 ticks=12000 target=12000
+[C CFS equal] weight=1 ticks=12000 target=12000
+[C CFS equal] PASS
+[C CFS weighted] weight=1 ticks=4000 target=4000
+[C CFS weighted] weight=2 ticks=8000 target=8000
+[C CFS weighted] weight=3 ticks=12000 target=12000
+[C CFS weighted] weight=4 ticks=16000 target=16000
+[C CFS weighted] weight=5 ticks=20000 target=20000
+[C CFS weighted] PASS
+[C scheduler interface suite] PASS (host callbacks; QEMU still required)
+RV64 libclang syntax check: 56 files, 0 errors
+lab6 injection complete
+Injected default
+RV64 libclang syntax check: 57 files, 0 errors
+Injected stride
+RV64 libclang syntax check: 57 files, 0 errors
+Injected fifo
+RV64 libclang syntax check: 57 files, 0 errors
+Injected sjf
+RV64 libclang syntax check: 57 files, 0 errors
+Injected prr
+RV64 libclang syntax check: 57 files, 0 errors
+Injected cfs
+RV64 libclang syntax check: 57 files, 0 errors
+LAB6_CLASS=default_sched_class
+LAB6_CLASS=default_sched_class
+LAB6_CLASS=stride_sched_class
+LAB6_CLASS=stride_sched_class
+LAB6_CLASS=fifo_sched_class
+LAB6_CLASS=fifo_sched_class
+LAB6_CLASS=sjf_sched_class
+LAB6_CLASS=sjf_sched_class
+LAB6_CLASS=prr_sched_class
+LAB6_CLASS=prr_sched_class
+LAB6_CLASS=cfs_sched_class
+LAB6_CLASS=cfs_sched_class

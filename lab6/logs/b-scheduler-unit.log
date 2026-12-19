@@ -1,0 +1,11 @@
+[B RR boundaries/order] PASS
+[B RR round-robin sequence] PASS
+[B FIFO non-preemptive order] PASS
+[B SJF estimate/order/non-preemption] PASS
+[B PRR] weight=1 dispatches=800 target=800
+[B PRR] weight=2 dispatches=1601 target=1600
+[B PRR] weight=3 dispatches=2400 target=2400
+[B PRR] weight=4 dispatches=3199 target=3200
+[B Priority RR weighted proportionality] PASS
+[B scheduler interface suite] PASS
+[B host suite] PASS (production callbacks; QEMU still required)

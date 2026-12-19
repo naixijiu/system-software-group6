@@ -1,0 +1,5 @@
+lab6 injection complete
+priority:                (1.2s)
+  -check result:                             no $qemu_out
+Total Score: 0/5
+make: *** [Makefile:284: grade] Error 1

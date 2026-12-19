@@ -1,0 +1,9 @@
+workload,scheduler,metrics
+mixed,rr,avg_completion_x100=2520,avg_response_x100=720,avg_wait_x100=1440,makespan=36,jobs_per_1k_x1000=138888
+mixed,fifo,avg_completion_x100=2280,avg_response_x100=1200,avg_wait_x100=1200,makespan=36,jobs_per_1k_x1000=138888
+mixed,sjf,avg_completion_x100=1800,avg_response_x100=720,avg_wait_x100=720,makespan=36,jobs_per_1k_x1000=138888
+mixed,prr,avg_completion_x100=2060,avg_response_x100=940,avg_wait_x100=980,makespan=36,jobs_per_1k_x1000=138888
+priority,rr,horizon=400,p1=100,p2=100,p3=100,p4=100
+priority,fifo,horizon=400,p1=400,p2=0,p3=0,p4=0
+priority,sjf,horizon=400,p1=400,p2=0,p3=0,p4=0
+priority,prr,horizon=400,p1=40,p2=85,p3=120,p4=155

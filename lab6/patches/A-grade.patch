@@ -1,0 +1,175 @@
+--- a/code/Makefile
++++ b/code/Makefile
+@@ -273,16 +273,17 @@
+ 
+ MAKEOPTS		:= --quiet --no-print-directory
+ 
+-GRADE_TMP	:= /tmp/lab6_grade
+-
++# An isolated copy keeps injected sources and stale serial output out of the tree.
+ grade:
+-	$(V)$(MAKE) $(MAKEOPTS) clean
+-	$(V)$(RM) -rf $(GRADE_TMP)
+-	$(V)$(MKDIR) $(GRADE_TMP)
+-	$(V)tar -C . --exclude=.git --exclude=.vscode --exclude=vcs -cf - . | tar -C $(GRADE_TMP) -xf -
+-	$(V)python3 tools/inject.py $(GRADE_TMP)
+-	$(V)cd $(GRADE_TMP) && $(SH) tools/grade.sh
+-	$(V)$(RM) -rf $(GRADE_TMP)
++	@set -eu; \
++	tmp=$$(mktemp -d /tmp/lab6-grade.XXXXXXXX); \
++	trap 'rm -rf "$$tmp"' EXIT; \
++	tar --exclude=.git --exclude=.vscode --exclude=./obj --exclude=./bin --exclude='*.log' --exclude=.qemu.out -cf "$$tmp/src.tar" .; \
++	tar -xf "$$tmp/src.tar" -C "$$tmp"; \
++	python3 tools/inject.py "$$tmp"; \
++	rc=0; (cd "$$tmp" && $(SH) tools/grade.sh) || rc=$$?; \
++	if [ -f "$$tmp/$(GRADE_QEMU_OUT)" ]; then cp "$$tmp/$(GRADE_QEMU_OUT)" "$(GRADE_QEMU_OUT)"; else rm -f "$(GRADE_QEMU_OUT)"; fi; \
++	exit "$$rc"
+ 
+ touch:
+ 	$(V)$(foreach f,$(TOUCH_FILES),$(TOUCH) $(f))
+--- a/code/tools/grade.sh
++++ b/code/tools/grade.sh
+@@ -31,26 +31,10 @@
+ rm='rm -f'
+ sed='sed'
+ 
+-## symbol table
+-sym_table='obj/kernel.sym'
+-
+-## gdb & gdbopts
+-gdb="$(make_print GDB)"
+-gdbport='1234'
+-
+-gdb_in="$(make_print GRADE_GDB_IN)"
+-
+-## qemu & qemuopts
++## QEMU: boot the raw RV64 image directly and collect serial output.
+ qemu="$(make_print qemu)"
+-
+ qemu_out="$(make_print GRADE_QEMU_OUT)"
+ 
+-if $qemu -nographic -help | grep -q '^-gdb'; then
+-    qemugdb="-gdb tcp::$gdbport"
+-else
+-    qemugdb="-s -p $gdbport"
+-fi
+-
+ ## default variables
+ default_timeout=30
+ default_pts=5
+@@ -89,7 +73,7 @@
+ 
+ show_time() {
+     t1=$(get_time)
+-    time=`echo "scale=1; ($t1-$t0)/1" | $sed 's/.N/.0/g' | $bc 2> /dev/null`
++    time=$($awk -v start="$t0" -v end="$t1" 'BEGIN {printf "%.1f",end-start}')
+     echo "(${time}s)"
+ }
+ 
+@@ -122,45 +106,17 @@
+ }
+ 
+ run_qemu() {
+-    # Run qemu with serial output redirected to $qemu_out. If $brkfun is non-empty,
+-    # wait until $brkfun is reached or $timeout expires, then kill QEMU
+-    qemuextra=
+-    if [ "$brkfun" ]; then
+-        qemuextra="-S $qemugdb"
+-    fi
+-
+-    if [ -z "$timeout" ] || [ $timeout -le 0 ]; then
+-        timeout=$default_timeout;
+-    fi
+-
++    # Wait for SBI shutdown; no paused CPU or dependency on a GDB client.
+     t0=$(get_time)
+-    (
+-        ulimit -t $timeout
+-        exec $qemu -nographic $qemuopts -serial file:$qemu_out -monitor null -no-reboot $qemuextra
+-    ) > $out 2> $err &
+-    pid=$!
+-
+-    # wait for QEMU to start
+-    sleep 1
+-
+-    if [ -n "$brkfun" ]; then
+-        # find the address of the kernel $brkfun function
+-        brkaddr=`$grep " $brkfun\$" $sym_table | $sed -e's/ .*$//g'`
+-        brkaddr_phys=`echo $brkaddr | sed "s/^c0/00/g"`
+-        (
+-            echo "target remote localhost:$gdbport"
+-            echo "break *0x$brkaddr"
+-            if [ "$brkaddr" != "$brkaddr_phys" ]; then
+-                echo "break *0x$brkaddr_phys"
+-            fi
+-            echo "continue"
+-        ) > $gdb_in
+-
+-        $gdb -batch -nx -x $gdb_in > /dev/null 2>&1
+-
+-        # make sure that QEMU is dead
+-        # on OS X, exiting gdb doesn't always exit qemu
+-        kill $pid > /dev/null 2>&1
++    rm -f "$qemu_out"
++    timeout --foreground -k 3s "${timeout:-$default_timeout}s" "$qemu" \
++        -machine virt -bios default -kernel "$osimg" -display none \
++        -serial "file:$qemu_out" -monitor none -no-reboot </dev/null
++    rc=$?
++    if [ "$rc" -ne 0 ] || [ ! -s "$qemu_out" ]; then
++        echo "QEMU failed or serial log empty (status=$rc)" >&2
++        if [ -s "$qemu_out" ]; then tail -25 "$qemu_out" >&2; fi
++        exit 1
+     fi
+ }
+ 
+@@ -172,10 +128,11 @@
+     if $verbose; then
+         echo "$make $@ ..."
+     fi
+-    $make $makeopts $@ 'DEFS+=-DDEBUG_GRADE' > $out 2> $err
++    $make $makeopts $@ 'DEFS+=-DDEBUG_GRADE' > $out 2> .grade-build.err
+ 
+     if [ $? -ne 0 ]; then
+         echo $make $@ failed
++        tail -40 .grade-build.err >&2
+         exit 1
+     fi
+ 
+@@ -320,16 +277,6 @@
+ ## kernel image
+ osimg=$(make_print ucoreimg)
+ 
+-## swap image
+-swapimg=$(make_print swapimg)
+-
+-## set default qemu-options
+-# qemuopts="-hda $osimg -drive file=$swapimg,media=disk,cache=writeback"
+-qemuopts="-machine virt -nographic -bios default -device loader,file=bin/ucore.img,addr=0x80200000"
+-
+-## set break-function, default is readline
+-brkfun=readline
+-
+ default_check() {
+     pts=10
+     quick_check 'RR Scheduler'                                  \
+--- a/code/kern/process/proc.c
++++ b/code/kern/process/proc.c
+@@ -13,6 +13,7 @@
+ #include <assert.h>
+ #include <unistd.h>
+ #include <challenge2_cfs.h>
++#include <sbi.h>
+ 
+ /* ------------- process/thread mechanism design&implementation -------------
+ (an simplified Linux process/thread mechanism )
+@@ -873,7 +874,9 @@
+     assert(nr_free_pages() == nr_free_pages_store);
+     assert(kallocated() == kernel_allocated_store);
+     cprintf("init check memory pass.\n");
+-    return 0;
++    // All children have been reaped and the memory checks passed.
++    sbi_shutdown();
++    panic("SBI shutdown returned");
+ }
+ 
+ // cpu_idle - idle process asks the scheduler for work when necessary
